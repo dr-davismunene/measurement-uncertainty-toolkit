@@ -1,0 +1,353 @@
+\input{common_preamble}
+
+\title{\Large\bfseries When Do Standard Uncertainty Methods Fail? A Tested Python Toolkit and Simulation Study of Linear and Monte Carlo Propagation, Bootstrap Intervals and Block Averaging}
+\author{%
+  \textbf{Davis Munene}\\[2pt]
+  Department of Physics, Kenyatta University, Nairobi, Kenya\\
+  ORCID: \href{https://orcid.org/0009-0007-0111-4885}{0009-0007-0111-4885}\quad
+  Correspondence: \href{mailto:davismunenem@gmail.com}{davismunenem@gmail.com}}
+\date{Preprint, December 2026 \quad$\cdot$\quad Not peer reviewed}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent\textbf{Background.} Every reported measurement or simulation result needs an uncertainty, and the methods most often taught---first-order propagation and the standard error $\sigma/\sqrt N$---rest on assumptions that are easy to violate. Researchers and students need to know not only how to apply the standard methods but when they fail.
+\textbf{Methods.} This paper describes a small, tested Python package implementing five methods: first-order propagation with correlated inputs, Monte Carlo propagation, uncertainty budgets, percentile bootstrap intervals and block averaging for correlated series. Beyond unit tests against analytic results, three simulation studies map where each method holds: (i) coverage of 95\% bootstrap and $t$ intervals for the mean, for normal, exponential and lognormal data with $n=5$ to 100, over 1{,}000 trials per case; (ii) the bias and spread missed by linear propagation for four nonlinear models with relative input uncertainties of 1 to 30\%; and (iii) block-averaging estimates of the standard error for autoregressive series with correlation $\phi=0$ to 0.99 and lengths $2^{12}$ to $2^{16}$, over 200 replicates per case.
+\textbf{Results.} Percentile bootstrap intervals under-covered at small $n$ (84\% for normal data and 72\% for lognormal data at $n=5$) and were always narrower than $t$ intervals, approaching them only by $n\approx40$; for skewed data both methods under-covered even at $n=100$ (lognormal: 91\%). Linear propagation missed a bias of 0.4 standard uncertainties for $1/x$ at 30\% input uncertainty, and the Monte Carlo standard deviation of $1/x$ diverged because the output has no finite variance, while quantile intervals remained stable. For correlated series the naive standard error was too small by factors of 1.7, 4.4 and 14 for $\phi=0.5$, 0.9 and 0.99, giving 95\% intervals that covered the true mean in only 74--78\%, 32--40\% and 9--12\% of replicates; block averaging restored coverage to 91--96\% whenever the series held at least about 80 effective samples, with a systematic underestimate of about 4\% traced to its plateau rule.
+\textbf{Conclusions.} The study gives concrete thresholds for when each method can be trusted and three recommendations: use $t$ intervals rather than percentile bootstrap for small samples, report quantile intervals from Monte Carlo propagation for nonlinear models, and never report $\sigma/\sqrt N$ for correlated data. Code, tests and all simulation scripts are released openly.
+\end{abstract}
+
+\noindent\textbf{Keywords:} measurement uncertainty; uncertainty propagation; Monte Carlo; bootstrap; block averaging; autocorrelation; molecular simulation; physics laboratory education.
+
+\medskip
+\noindent\textbf{Software:} \href{https://doi.org/10.5281/zenodo.24863464}{doi:10.5281/zenodo.24863464};\\ source repository \url{https://github.com/dr-davismunene/measurement-uncertainty-toolkit}.
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Introduction}
+
+A measured or computed value is only useful with a statement of how far it can be trusted. The international guidance on measurement uncertainty, now extended by JCGM GUM-6 on developing and using measurement models \cite{gum6_2020}, and practical guides such as NIST Technical Note 1900 \cite{possolo2015tn1900} and the reintroduction by Possolo and Meija \cite{possolo2020reintro}, set out how to evaluate and express uncertainty. In computational science, Grossfield et al.\ \cite{grossfield2018best} give best practices for quantifying uncertainty and sampling quality in molecular simulation, emphasising that correlated samples must not be treated as independent.
+
+In practice, two tools dominate teaching and much research: first-order (linear) propagation of uncertainty through a model, and the standard error of the mean, $\sigma/\sqrt N$. Both are exact only under assumptions. Linear propagation assumes the model is close to linear over the range of the inputs; the standard error assumes independent samples. Resampling methods such as the bootstrap are increasingly taught as a general alternative, but they have their own failure modes at small sample sizes \cite{hesterberg2015bootstrap}.
+
+This paper has two aims. The first is to describe a small Python package that implements the standard methods with tests against analytic results, so that each can be used with known behaviour. The second, and main, aim is to map where each method holds and where it fails, through three simulation studies with known ground truth. The contributions are:
+\begin{enumerate}
+\item An open, tested implementation of five methods (Section~\ref{sec:methods}).
+\item A coverage study of percentile bootstrap and $t$ intervals across sample sizes and three distributions (Section~\ref{sec:boot}).
+\item A study of the bias and spread missed by linear propagation for four nonlinear models (Section~\ref{sec:prop}).
+\item A study of block averaging for autocorrelated series across correlation strengths and lengths, including the failure of the naive estimate and a systematic bias in a common plateau rule (Section~\ref{sec:block}).
+\item Practical thresholds and recommendations for laboratory and simulation work (Section~\ref{sec:discussion}).
+\end{enumerate}
+
+The package is a clean reimplementation of methods the author used in doctoral research on computed material properties and in undergraduate laboratory teaching.
+
+%=====================================================================
+\section{Background}\label{sec:background}
+
+\subsection{Propagation through a measurement model}
+For a measurement model $y=f(x_1,\dots,x_n)$ with standard uncertainties $u_i$ and correlation coefficients $r_{ij}$, first-order propagation gives
+\begin{equation}\label{eq:lin}
+u_y^2=\sum_{i,j}\frac{\partial f}{\partial x_i}\frac{\partial f}{\partial x_j}r_{ij}u_iu_j .
+\end{equation}
+Monte Carlo propagation instead samples the inputs from their distributions and evaluates the model on each sample, so that the full output distribution, including any bias and asymmetry, is obtained without linearisation. The JCGM guidance treats both as standard tools and emphasises checking the adequacy of the model and method \cite{gum6_2020,possolo2020reintro}.
+
+\subsection{Resampling}
+The bootstrap estimates the sampling distribution of a statistic by recomputing it on resamples drawn with replacement. Hesterberg \cite{hesterberg2015bootstrap} cautions that the simple percentile interval is too narrow for small samples---the bootstrap distribution of the mean has spread $\sqrt{(n-1)/n}$ times the usual standard error and does not account for the $t$ correction---and that skewness affects bootstrap intervals in ways that are often misunderstood.
+
+\subsection{Correlated series}
+Successive samples from molecular dynamics or Markov chain Monte Carlo are correlated. For a stationary series with statistical inefficiency $g=1+2\sum_{k\ge1}\rho_k$, the variance of the mean is $g\sigma^2/N$, so the naive estimate $\sigma/\sqrt N$ is too small by $\sqrt g$ \cite{grossfield2018best,chodera2016equilibration}. For an AR(1) process with lag-one correlation $\phi$, $g=(1+\phi)/(1-\phi)$. Block averaging divides the series into blocks longer than the correlation time, so that block means are nearly independent; the estimated standard error rises with block length and levels off at the correct value \cite{grossfield2018best}. Chodera \cite{chodera2016equilibration} uses the statistical inefficiency to define the number of effectively uncorrelated samples, $N/g$, which is the natural measure of how much information a correlated series contains.
+
+%=====================================================================
+\section{Software}\label{sec:methods}
+
+\subsection{Functions}
+\begin{itemize}
+\item \texttt{propagate\_linear(f, values, u, correlation)} evaluates Eq.~\eqref{eq:lin} with a central-difference Jacobian.
+\item \texttt{propagate\_monte\_carlo(f, values, u)} samples independent Gaussian inputs ($2\times10^5$ by default) and returns the mean, standard deviation and a percentile interval.
+\item \texttt{budget(f, names, values, u)} returns each input's sensitivity coefficient, contribution $c_i=|\partial f/\partial x_i|u_i$ and share of variance $c_i^2/\sum_jc_j^2$.
+\item \texttt{bootstrap\_ci(data, statistic)} returns a percentile bootstrap interval.
+\item \texttt{block\_average(series)} computes the standard error for block lengths $b=1,2,4,\dots$ while at least 16 blocks remain, and reports a weighted average over the plateau, starting at the first block length where the estimate grows by less than 5\%, with weights proportional to the number of blocks.
+\end{itemize}
+
+\subsection{Unit tests}
+Nine tests compare the implementation with analytic or statistical expectations (Table~\ref{tab:tests}). All pass on Python 3.10, 3.11 and 3.12 in continuous integration.
+
+\begin{table}[ht]
+\centering\small
+\caption{Unit tests and observed results.}
+\label{tab:tests}
+\begin{tabularx}{\linewidth}{@{}lXX@{}}
+\toprule
+Test & Expectation & Observed \\
+\midrule
+Product rule & $u_y/y=\sqrt{0.01^2+0.02^2}$ for $y=ab$ & agrees to $10^{-6}$ \\
+Full correlation & $u=0.3+0.4$ for $a+b$ & agrees to $10^{-6}$ \\
+Anticorrelation & equal anticorrelated uncertainties cancel & $u=0$ to $10^{-6}$ \\
+Monte Carlo vs linear & agree within 2\% for small $u_i$ & differ by 0.2\% \\
+Nonlinear bias & $E[1/x]>1/E[x]$ for $x=1.0\pm0.2$ & Monte Carlo mean 1.047 \\
+Budget & shares sum to one; dominant input first & as expected \\
+Bootstrap coverage & 90--98\% for $n=40$ normal data, 300 trials & 93.3\% \\
+Block averaging (AR(1), $\phi=0.9$) & within 20\% of analytic standard error & within 3.9\% \\
+Block averaging (independent) & within 25\% of naive estimate & as expected \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Worked example: an uncertainty budget}
+For thermal conductivity from steady heat flow, $k=qL/\Delta T$, with $q=12.0\pm0.24$, $L=0.100\pm0.001$ and $\Delta T=15.0\pm0.15$ (relative uncertainties 2\%, 1\% and 1\%), linear propagation gives $k=0.0800$ with $u_k=0.00196$ (2.4\%). The budget assigns 67\% of the variance to $q$ and 17\% each to $L$ and $\Delta T$, so improving the heat-flow measurement would reduce the uncertainty most. Monte Carlo propagation gives $u_k=0.00196$ as well, confirming that linearisation is adequate at these uncertainty levels.
+
+%=====================================================================
+\section{Study 1: bootstrap and \texorpdfstring{$t$}{t} intervals}\label{sec:boot}
+
+\subsection{Design}
+For each of three distributions---normal ($\mu=10$, $\sigma=2$), exponential (mean 1) and lognormal ($\mu_{\log}=0$, $\sigma_{\log}=1$, mean $e^{1/2}$)---and each sample size $n\in\{5,10,20,40,100\}$, 1{,}000 samples were drawn. For each sample a 95\% percentile bootstrap interval (2{,}000 resamples) and a 95\% Student-$t$ interval were computed, and coverage of the true mean was recorded. With 1{,}000 trials the standard error of a coverage near 0.95 is about 0.007.
+
+\subsection{Results}
+
+\begin{table}[ht]
+\centering\small
+\caption{Coverage of nominal 95\% intervals for the mean, and the ratio of mean bootstrap to mean $t$ interval width.}
+\label{tab:boot}
+\begin{tabular}{@{}l*{5}{c}@{}}
+\toprule
+ & $n=5$ & $n=10$ & $n=20$ & $n=40$ & $n=100$ \\
+\midrule
+Normal, bootstrap & 0.844 & 0.903 & 0.928 & 0.940 & 0.932 \\
+Normal, $t$ & 0.954 & 0.943 & 0.953 & 0.951 & 0.944 \\
+Exponential, bootstrap & 0.765 & 0.881 & 0.894 & 0.926 & 0.925 \\
+Exponential, $t$ & 0.864 & 0.914 & 0.907 & 0.937 & 0.929 \\
+Lognormal, bootstrap & 0.722 & 0.802 & 0.850 & 0.886 & 0.913 \\
+Lognormal, $t$ & 0.819 & 0.841 & 0.863 & 0.889 & 0.916 \\
+\midrule
+Width ratio (normal) & 0.620 & 0.817 & 0.911 & 0.954 & 0.980 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:boot} and Figure~\ref{fig:studies}a show the results. For normal data the $t$ interval achieved its nominal coverage at every $n$, while the percentile bootstrap covered only 84\% at $n=5$ and 90\% at $n=10$. The bootstrap interval was 38\% narrower than the $t$ interval at $n=5$ and within 5\% of it only from $n=40$, consistent with Hesterberg's analysis \cite{hesterberg2015bootstrap}. For skewed data both methods under-covered, the bootstrap more so at small $n$; for lognormal data neither reached 92\% even at $n=100$. At large $n$ the two methods agreed closely for all distributions.
+
+%=====================================================================
+\section{Study 2: linear versus Monte Carlo propagation}\label{sec:prop}
+
+\subsection{Design}
+Four single-input models were evaluated at $x=1$ with Gaussian input uncertainty $u_x\in\{0.01,0.05,0.10,0.20,0.30\}$: $y=1/x$, $x^2$, $e^x$ and $\sqrt x$. For each, linear propagation was compared with Monte Carlo propagation using $4\times10^5$ samples. Three quantities were recorded: the shift of the Monte Carlo mean from the linear estimate, in units of the linear uncertainty; the ratio of Monte Carlo to linear standard deviation; and the fraction of the true output distribution falling inside the linear interval $y\pm1.96u_y$.
+
+\subsection{Results}
+
+\begin{table}[ht]
+\centering\small
+\caption{Linear versus Monte Carlo propagation at selected input uncertainties. Shift is (MC mean $-$ linear value)$/u_y$; coverage is the fraction of the true output distribution inside $y\pm1.96u_y$.}
+\label{tab:prop}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{$u_x=0.10$} & \multicolumn{3}{c}{$u_x=0.30$} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Model & Shift & SD ratio & Coverage & Shift & SD ratio & Coverage \\
+\midrule
+$1/x$ & $+0.10$ & 1.04 & 0.942 & $+0.40$ & (no finite variance) & 0.891 \\
+$x^2$ & $+0.05$ & 1.00 & 0.950 & $+0.15$ & 1.02 & 0.943 \\
+$e^x$ & $+0.05$ & 1.01 & 0.949 & $+0.15$ & 1.07 & 0.937 \\
+$\sqrt x$ & $-0.03$ & 1.00 & 0.949 & $-0.08$ & 1.05 & 0.940 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At 1\% input uncertainty all four models agreed with linear propagation to within 1\% of $u_y$. As uncertainty grew, Monte Carlo revealed a bias that linearisation cannot see (Figure~\ref{fig:studies}b): for $x^2$ the shift equals $u_x^2$ exactly, as $E[x^2]=1+u_x^2$, and for $1/x$ it reached $+0.40\,u_y$ at $u_x=0.30$. For $1/x$ the output distribution became strongly asymmetric---at $u_x=0.30$ the 95\% Monte Carlo interval was $[0.63,\,2.41]$ against the linear $[0.41,\,1.59]$---and the coverage of the linear interval fell to 89\%.
+
+A further failure appeared for $1/x$ at $u_x=0.30$: the Monte Carlo standard deviation was 7.4, 25 times the linear value. This is not a numerical error. A Gaussian input with mean 1 and standard deviation 0.3 places some probability near zero, so $1/x$ has no finite variance and the sample standard deviation is dominated by rare extreme values. The quantile interval was stable. Reporting a standard deviation from Monte Carlo propagation is therefore unsafe when the model can produce heavy tails; quantile intervals should be reported instead, as recommended in the JCGM guidance on reporting coverage intervals \cite{gum6_2020,possolo2020reintro}.
+
+%=====================================================================
+\section{Study 3: block averaging for correlated series}\label{sec:block}
+
+\subsection{Design}
+AR(1) series $x_t=\phi x_{t-1}+\epsilon_t$ with stationary initial conditions were generated for $\phi\in\{0,0.5,0.9,0.99\}$ and $N\in\{2^{12},2^{14},2^{16}\}$, 200 replicates each. The analytic standard error of the mean is $\sigma\sqrt{g/N}$ with $\sigma^2=1/(1-\phi^2)$ and $g=(1+\phi)/(1-\phi)$. For each replicate the block-averaging and naive estimates were computed, together with whether the interval mean $\pm1.96\,\mathrm{SE}$ covered the true mean of zero.
+
+\subsection{Results}
+
+\begin{table}[ht]
+\centering\small
+\caption{Block averaging for AR(1) series: ratio of estimated to true standard error (mean $\pm$ SD over 200 replicates) and coverage of 95\% intervals.}
+\label{tab:block}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$\phi$ & $N$ & $N/g$ & Block / true & Naive / true & Coverage (block, naive) \\
+\midrule
+0.0 & $2^{12}$ & 4096 & $0.998\pm0.013$ & 0.999 & 0.950, 0.950 \\
+0.0 & $2^{16}$ & 65536 & $1.000\pm0.003$ & 1.000 & 0.985, 0.985 \\
+0.5 & $2^{12}$ & 1365 & $0.974\pm0.076$ & 0.578 & 0.955, 0.770 \\
+0.5 & $2^{16}$ & 21845 & $0.957\pm0.023$ & 0.578 & 0.920, 0.740 \\
+0.9 & $2^{12}$ & 216 & $0.971\pm0.149$ & 0.228 & 0.940, 0.320 \\
+0.9 & $2^{16}$ & 3449 & $0.962\pm0.046$ & 0.230 & 0.935, 0.360 \\
+0.99 & $2^{12}$ & 21 & $0.793\pm0.145$ & 0.070 & 0.860, 0.115 \\
+0.99 & $2^{14}$ & 82 & $0.946\pm0.151$ & 0.071 & 0.940, 0.100 \\
+0.99 & $2^{16}$ & 329 & $0.991\pm0.145$ & 0.071 & 0.940, 0.090 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:block} and Figure~\ref{fig:studies}c show the results. For independent data ($\phi=0$) both estimates agree with the truth, as they should. For correlated data the naive estimate was too small by $\sqrt g$: factors of 1.7, 4.4 and 14 for $\phi=0.5$, 0.9 and 0.99. Its 95\% intervals covered the true mean in 74--78\%, 32--40\% and 9--12\% of replicates respectively. Block averaging restored coverage to 91--96\% in every case with at least about 80 effective samples. With only 21 effective samples ($\phi=0.99$, $N=2^{12}$) block averaging under-estimated by about 20\% and coverage fell to 86\%, because too few blocks longer than the correlation time remain.
+
+A smaller systematic effect is also visible. For $\phi=0.5$ and 0.9 the block estimate settled about 4\% below the truth even for long series, where statistical scatter is small. The cause is the plateau rule: averaging begins at the first block length where the estimate grows by less than 5\%, which can be before the curve has fully levelled. The effect on coverage is small (about one percentage point), but it is a bias, and a stricter rule or an explicit fit to the approach to the plateau would remove it.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{fig_studies.pdf}
+\caption{(a) Coverage of nominal 95\% bootstrap (solid) and $t$ (dashed) intervals for the mean, 1{,}000 trials per point. (b) Shift of the Monte Carlo mean from the linear estimate, in units of the linear uncertainty, for four nonlinear models. (c) Ratio of estimated to true standard error for AR(1) series against the number of effective samples $N/g$; error bars are $\pm1$ SD over 200 replicates; dotted lines are the naive estimate.}
+\label{fig:studies}
+\end{figure}
+
+%=====================================================================
+\section{Discussion}\label{sec:discussion}
+
+\paragraph{Practical thresholds.} The three studies give simple rules for when the standard methods can be trusted in practice:
+\begin{enumerate}
+\item \textbf{Confidence intervals for a mean.} For $n<40$, use the $t$ interval rather than the percentile bootstrap. For strongly skewed data, neither method reaches nominal coverage below $n\approx100$; consider a transformation or a method designed for skewness \cite{hesterberg2015bootstrap}.
+\item \textbf{Propagation.} Linear propagation is adequate when relative input uncertainties are below about 5\% for smooth models; at 10\% and above, check it with Monte Carlo. For models with singularities, such as $1/x$ or a logarithm near zero, report Monte Carlo quantile intervals, not a standard deviation.
+\item \textbf{Correlated data.} Never report $\sigma/\sqrt N$ for time series from simulations. Block averaging gives reliable errors when the series contains at least about 100 effective samples; below that, report the uncertainty as approximate and run longer \cite{grossfield2018best}.
+\end{enumerate}
+
+\paragraph{Teaching.} Each study can serve as a short computational laboratory exercise: students can reproduce the under-coverage of the bootstrap at small $n$, the bias of $1/x$, or the failure of $\sigma/\sqrt N$ for correlated data in a few lines of code. Doing so makes the assumptions behind the standard formulas concrete in a way that a derivation alone often does not.
+
+\paragraph{Relation to the guidance.} The results are consistent with the emphasis in current guidance on checking model adequacy and on reporting coverage intervals rather than standard deviations alone when distributions are asymmetric \cite{gum6_2020,possolo2015tn1900,possolo2020reintro}, and with the warning in simulation best practices that correlated samples must be treated as such \cite{grossfield2018best}. They add quantitative thresholds for specific, common cases.
+
+%=====================================================================
+\section{Limitations}
+\begin{itemize}
+\item The propagation study uses single-input models with Gaussian inputs at one operating point; multi-input models with correlated or non-Gaussian inputs may behave differently.
+\item The bootstrap study considers the mean only and the percentile interval only; bias-corrected and accelerated or bootstrap-$t$ intervals were not evaluated.
+\item AR(1) series have a single exponential correlation time. Real simulation data may have several time scales or slow drifts, which make plateau detection harder.
+\item The toolkit's Monte Carlo propagation samples independent Gaussian inputs.
+\end{itemize}
+
+\section{Conclusion}
+A small, tested toolkit and three simulation studies with known ground truth show where the standard uncertainty methods hold and where they fail: the percentile bootstrap under-covers below $n\approx40$, linear propagation misses bias and asymmetry above about 10\% input uncertainty and can mislead badly near a singularity, and the naive standard error of correlated data can be wrong by an order of magnitude while block averaging restores correct coverage once the series contains about 100 effective samples. The study also identified a 4\% bias in the toolkit's own plateau rule, which future versions will address.
+
+%=====================================================================
+\section*{Data and code availability}
+The toolkit and its tests are archived at\\ \href{https://doi.org/10.5281/zenodo.24863464}{doi:10.5281/zenodo.24863464} and available at \url{https://github.com/dr-davismunene/measurement-uncertainty-toolkit} under the MIT licence. The simulation script used in this paper is \texttt{study/method\_limits.py} in the same repository and reproduces every table and figure.
+
+\section*{Author contributions}
+D.M.\ wrote the toolkit, designed and ran the studies, and wrote the manuscript.
+
+\section*{Use of AI tools}
+An AI assistant (Claude, Anthropic) was used to help draft and typeset this manuscript, write simulation scripts and prepare the figures. The author reviewed all content and takes responsibility for it. All results were produced by the code in the repository.
+
+\section*{Funding}
+This work received no specific funding.
+
+\section*{Competing interests}
+The author declares no competing interests.
+
+%=====================================================================
+\begin{thebibliography}{99}\small
+\bibitem{gum6_2020}
+Joint Committee for Guides in Metrology,
+\emph{JCGM GUM-6:2020. Guide to the expression of uncertainty in measurement---Part 6: Developing and using measurement models}, BIPM, 2020. doi:10.59161/JCGMGUM-6-2020.
+
+\bibitem{possolo2015tn1900}
+A.~Possolo,
+\emph{Simple Guide for Evaluating and Expressing the Uncertainty of NIST Measurement Results},
+NIST Technical Note 1900, National Institute of Standards and Technology, 2015. doi:10.6028/NIST.TN.1900.
+
+\bibitem{possolo2020reintro}
+A.~Possolo and J.~Meija,
+\emph{Measurement Uncertainty: A Reintroduction},
+Sistema Interamericano de Metrolog\'ia / National Research Council Canada, 2020.
+
+\bibitem{hesterberg2015bootstrap}
+T.~C.~Hesterberg,
+``What teachers should know about the bootstrap: Resampling in the undergraduate statistics curriculum,''
+\emph{The American Statistician} 69(4), pp.~371--386, 2015. doi:10.1080/00031305.2015.1089789.
+
+\bibitem{grossfield2018best}
+A.~Grossfield, P.~N.~Patrone, D.~R.~Roe, A.~J.~Schultz, D.~W.~Siderius, and D.~M.~Zuckerman,
+``Best practices for quantification of uncertainty and sampling quality in molecular simulations,''
+\emph{Living Journal of Computational Molecular Science} 1(1), 5067, 2018. doi:10.33011/livecoms.1.1.5067.
+
+\bibitem{chodera2016equilibration}
+J.~D.~Chodera,
+``A simple method for automated equilibration detection in molecular simulations,''
+\emph{Journal of Chemical Theory and Computation} 12(4), pp.~1799--1805, 2016. doi:10.1021/acs.jctc.5b00784.
+\end{thebibliography}
+
+%=====================================================================
+\appendix
+\clearpage
+\section{Complete results}\label{app:full}
+
+\begin{table}[ht]
+\centering\small
+\caption{Linear versus Monte Carlo propagation, all cases. Linear values are $y=f(1)$ with $u_y$; MC columns are mean, standard deviation and 95\% quantile interval from $4\times10^5$ samples.}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & $u_x$ & Linear $u_y$ & MC mean & MC SD & MC 95\% interval \\
+\midrule
+$1/x$ & 0.01 & 0.0100 & 1.0001 & 0.0100 & [0.981, 1.020] \\
+$1/x$ & 0.05 & 0.0500 & 1.0025 & 0.0504 & [0.911, 1.108] \\
+$1/x$ & 0.10 & 0.1000 & 1.0102 & 0.1041 & [0.836, 1.243] \\
+$1/x$ & 0.20 & 0.2000 & 1.0459 & 0.2466 & [0.718, 1.643] \\
+$1/x$ & 0.30 & 0.3000 & 1.1192 & 7.4332 & [0.628, 2.410] \\
+$x^2$ & 0.01 & 0.0200 & 1.0001 & 0.0200 & [0.961, 1.040] \\
+$x^2$ & 0.05 & 0.1000 & 1.0025 & 0.0999 & [0.814, 1.206] \\
+$x^2$ & 0.10 & 0.2000 & 1.0101 & 0.2003 & [0.647, 1.431] \\
+$x^2$ & 0.20 & 0.4000 & 1.0401 & 0.4036 & [0.370, 1.940] \\
+$x^2$ & 0.30 & 0.6000 & 1.0901 & 0.6128 & [0.170, 2.525] \\
+$e^x$ & 0.01 & 0.0272 & 2.7184 & 0.0271 & [2.666, 2.772] \\
+$e^x$ & 0.05 & 0.1359 & 2.7217 & 0.1360 & [2.465, 2.999] \\
+$e^x$ & 0.10 & 0.2718 & 2.7320 & 0.2736 & [2.235, 3.308] \\
+$e^x$ & 0.20 & 0.5437 & 2.7734 & 0.5596 & [1.838, 4.026] \\
+$e^x$ & 0.30 & 0.8155 & 2.8435 & 0.8717 & [1.511, 4.899] \\
+$\sqrt x$ & 0.01 & 0.0050 & 1.0000 & 0.0050 & [0.990, 1.010] \\
+$\sqrt x$ & 0.05 & 0.0250 & 0.9997 & 0.0250 & [0.950, 1.048] \\
+$\sqrt x$ & 0.10 & 0.0500 & 0.9988 & 0.0502 & [0.897, 1.094] \\
+$\sqrt x$ & 0.20 & 0.1000 & 0.9949 & 0.1018 & [0.780, 1.180] \\
+$\sqrt x$ & 0.30 & 0.1500 & 0.9876 & 0.1576 & [0.642, 1.261] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering\small
+\caption{Block averaging, all cases.}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$\phi$ & $N$ & $N/g$ & Block / true & Naive / true & Coverage (block, naive) \\
+\midrule
+0.0 & $2^{12}$ & 4096 & $0.998\pm0.013$ & 0.999 & 0.950, 0.950 \\
+0.0 & $2^{14}$ & 16384 & $1.000\pm0.007$ & 1.000 & 0.940, 0.940 \\
+0.0 & $2^{16}$ & 65536 & $1.000\pm0.003$ & 1.000 & 0.985, 0.985 \\
+0.5 & $2^{12}$ & 1365 & $0.974\pm0.076$ & 0.578 & 0.955, 0.770 \\
+0.5 & $2^{14}$ & 5461 & $0.957\pm0.033$ & 0.577 & 0.915, 0.780 \\
+0.5 & $2^{16}$ & 21845 & $0.957\pm0.023$ & 0.578 & 0.920, 0.740 \\
+0.9 & $2^{12}$ & 216 & $0.971\pm0.149$ & 0.228 & 0.940, 0.320 \\
+0.9 & $2^{14}$ & 862 & $0.965\pm0.084$ & 0.229 & 0.945, 0.400 \\
+0.9 & $2^{16}$ & 3449 & $0.962\pm0.046$ & 0.230 & 0.935, 0.360 \\
+0.99 & $2^{12}$ & 21 & $0.793\pm0.145$ & 0.070 & 0.860, 0.115 \\
+0.99 & $2^{14}$ & 82 & $0.946\pm0.151$ & 0.071 & 0.940, 0.100 \\
+0.99 & $2^{16}$ & 329 & $0.991\pm0.145$ & 0.071 & 0.940, 0.090 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Simulation code excerpt}
+\begin{lstlisting}[language=Python]
+from scipy.signal import lfilter
+def ar1(phi, n, rng):
+    e = rng.normal(size=n)
+    x = lfilter([1.0], [1.0, -phi], e)
+    x += rng.normal() / np.sqrt(1 - phi**2) * phi**np.arange(1, n + 1)
+    return x
+
+for phi in (0.0, 0.5, 0.9, 0.99):
+    for n in (2**12, 2**14, 2**16):
+        g = (1 + phi) / (1 - phi)
+        true = np.sqrt(g / (n * (1 - phi**2)))
+        x = ar1(phi, n, rng)
+        mean, se, _, err = block_average(x)
+        ratio_block, ratio_naive = se / true, err[0] / true
+\end{lstlisting}
+
+\end{document}

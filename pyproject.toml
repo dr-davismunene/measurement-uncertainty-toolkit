@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "measurement-uncertainty-toolkit"
+version = "1.0.0"
+description = "Uncertainty propagation, budgets, bootstrap and block averaging for correlated data"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Davis Munene", email = "davismunenem@gmail.com" }]
+requires-python = ">=3.10"
+keywords = ["uncertainty-quantification", "metrology", "monte-carlo", "bootstrap", "block-averaging", "statistics"]
+dependencies = [
+    "numpy>=1.24",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "matplotlib>=3.7", "ruff>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/dr-davismunene/measurement-uncertainty-toolkit"
+Author = "https://dr-davismunene.github.io"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["uncertainty"]

@@ -4,6 +4,11 @@ import pytest
 from uncertainty import block_average, bootstrap_ci, budget, propagate_linear, propagate_monte_carlo
 
 
+def conductivity(q, thickness, dt):
+    """k = q L / dT, the model used in several tests."""
+    return q * thickness / dt
+
+
 def test_product_relative_errors_add_in_quadrature():
     y, u = propagate_linear(lambda a, b: a * b, [3.0, 5.0], [0.03, 0.1])
     assert y == pytest.approx(15.0)
@@ -21,7 +26,7 @@ def test_anticorrelated_difference_cancels():
 
 
 def test_monte_carlo_agrees_with_linear_for_small_errors():
-    f = lambda q, l, dt: q * l / dt
+    f = conductivity
     vals, us = [12.0, 0.10, 15.0], [0.24, 0.001, 0.15]
     _, u_lin = propagate_linear(f, vals, us)
     _, u_mc, _ = propagate_monte_carlo(f, vals, us, rng=1)
@@ -35,10 +40,10 @@ def test_monte_carlo_reveals_bias_of_a_nonlinear_model():
 
 
 def test_budget_shares_sum_to_one_and_rank_inputs():
-    rows, u = budget(lambda q, l, dt: q * l / dt, ["q", "L", "dT"], [12.0, 0.10, 15.0], [0.24, 0.001, 0.15])
+    rows, u = budget(conductivity, ["q", "L", "dT"], [12.0, 0.10, 15.0], [0.24, 0.001, 0.15])
     assert sum(r["share"] for r in rows) == pytest.approx(1.0)
     assert max(rows, key=lambda r: r["share"])["input"] == "q"  # 2 % beats 1 % and 1 %
-    assert u == pytest.approx(propagate_linear(lambda q, l, dt: q * l / dt, [12.0, 0.10, 15.0], [0.24, 0.001, 0.15])[1])
+    assert u == pytest.approx(propagate_linear(conductivity, [12.0, 0.10, 15.0], [0.24, 0.001, 0.15])[1])
 
 
 def test_bootstrap_interval_has_correct_coverage():

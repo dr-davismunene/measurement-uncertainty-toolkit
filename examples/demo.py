@@ -11,7 +11,7 @@ from uncertainty import block_average, budget
 
 # Thermal conductivity from a steady heat-flow measurement: k = q L / dT
 names = ["heat flux q", "thickness L", "temperature drop ΔT"]
-rows, u_k = budget(lambda q, l, dt: q * l / dt, names, [12.0, 0.10, 15.0], [0.24, 0.001, 0.15])
+rows, u_k = budget(lambda q, thickness, dt: q * thickness / dt, names, [12.0, 0.10, 15.0], [0.24, 0.001, 0.15])
 k = 12.0 * 0.10 / 15.0
 
 rng = np.random.default_rng(0)

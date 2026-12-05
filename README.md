@@ -1,6 +1,9 @@
 # Measurement Uncertainty Toolkit
 
-![tests](https://github.com/dr-davismunene/measurement-uncertainty-toolkit/actions/workflows/tests.yml/badge.svg)
+[![tests](https://github.com/dr-davismunene/measurement-uncertainty-toolkit/actions/workflows/tests.yml/badge.svg)](https://github.com/dr-davismunene/measurement-uncertainty-toolkit/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Code style: ruff](https://img.shields.io/badge/lint-ruff-informational)
 
 Small, tested tools for stating how far a measured or simulated value can be trusted: first-order and Monte Carlo propagation, uncertainty budgets, bootstrap intervals, and block averaging for time-correlated data.
 
@@ -30,12 +33,20 @@ Small, tested tools for stating how far a measured or simulated value can be tru
 | Bootstrap | 95 % intervals cover the true mean in 90–98 % of 300 trials |
 | Block averaging | Recovers the known standard error of an AR(1) series within 20 %; the naive estimate is shown to be several times too small |
 
+## Installation
+
+```bash
+git clone https://github.com/dr-davismunene/measurement-uncertainty-toolkit.git
+cd measurement-uncertainty-toolkit
+pip install -e ".[dev]"      # package plus test and plotting tools
+```
+
 ## Run it
 
 ```bash
-pip install -r requirements.txt
-pytest -q
-PYTHONPATH=src python examples/demo.py     # regenerate docs/uncertainty_demo.png
+pytest -q                     # run the test suite
+ruff check .                  # lint
+python examples/demo.py       # regenerate the figure in docs/
 ```
 
 ## Example
@@ -49,6 +60,28 @@ rows, u_k = budget(lambda q, L, dT: q * L / dT,
 for r in rows:
     print(f"{r['input']:>3}: {100 * r['share']:.0f} % of variance")
 ```
+
+## Project structure
+
+```
+measurement-uncertainty-toolkit/
+├── src/uncertainty/propagate.py   linear and Monte Carlo propagation, budgets
+├── src/uncertainty/resample.py    bootstrap intervals and block averaging
+├── tests/test_uncertainty.py      analytic, coverage and correlated-series checks
+├── examples/demo.py               regenerates docs/uncertainty_demo.png
+├── docs/uncertainty_demo.png
+└── .github/workflows/             runs lint and tests on every push
+```
+
+## Scope and limitations
+
+- Monte Carlo propagation samples independent Gaussian inputs; correlated or non-Gaussian inputs need the linear method or a custom sampler.
+- The percentile bootstrap can under-cover for very small or strongly skewed samples.
+- Block averaging needs a series several hundred correlation times long for a stable plateau.
+
+## Citation
+
+If this code helps your work, please cite it using the metadata in [`CITATION.cff`](CITATION.cff), or use GitHub's **Cite this repository** button.
 
 ## Author
 
